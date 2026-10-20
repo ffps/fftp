@@ -5,8 +5,11 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.ConnectivityManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Environment;
@@ -28,28 +31,46 @@ import java.util.List;
 public class FtpService extends Service {
     private static final String CHANNEL = "fftp";
     private static final int NOTIFICATION_ID = 1;
+    private static final int BIND_ATTEMPTS = 10;
+    private static final long BIND_RETRY_MS = 1000;
+    private static final long ADDRESS_POLL_MS = 10000;
 
     /** True while the server socket is listening. */
     static volatile boolean running;
     /** Last start error (null if none). */
     static volatile String error;
-    /** True from the moment the service accepted a start until it is destroyed. */
+    /** True from the moment a start was requested until the service is destroyed. */
     static volatile boolean active;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private FtpServer server;
+    private volatile FtpServer server;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
+    private BroadcastReceiver netReceiver;
+    private String lastText;
+
+    private final Runnable addressPoll = new Runnable() {
+        public void run() {
+            refreshNotification();
+            main.postDelayed(this, ADDRESS_POLL_MS);
+        }
+    };
 
     static void start(Context c) {
-        Intent i = new Intent(c, FtpService.class);
-        if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
-        else c.startService(i);
+        active = true;
+        try {
+            Intent i = new Intent(c, FtpService.class);
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i);
+            else c.startService(i);
+        } catch (RuntimeException e) {
+            active = false;
+        }
     }
 
-    /** IPv4 addresses of this device (without loopback). */
+    /** IPv4 addresses of this device (without loopback), private-network ones first. */
     static List<String> addresses() {
-        List<String> res = new ArrayList<String>();
+        List<String> local = new ArrayList<String>();
+        List<String> other = new ArrayList<String>();
         try {
             Enumeration<NetworkInterface> ifs = NetworkInterface.getNetworkInterfaces();
             while (ifs != null && ifs.hasMoreElements()) {
@@ -57,12 +78,15 @@ public class FtpService extends Service {
                 Enumeration<InetAddress> addrs = ni.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress a = addrs.nextElement();
-                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) res.add(a.getHostAddress());
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
+                        (a.isSiteLocalAddress() ? local : other).add(a.getHostAddress());
+                    }
                 }
             }
         } catch (Exception ignored) {
         }
-        return res;
+        local.addAll(other);
+        return local;
     }
 
     @Override
@@ -73,8 +97,8 @@ public class FtpService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         int port = Prefs.port(this);
-        List<String> ips = addresses();
-        String text = ips.isEmpty() ? "port " + port : "ftp://" + ips.get(0) + ":" + port;
+        String text = notificationText(port);
+        lastText = text;
         // Must be called promptly after startForegroundService() on Android 8+.
         startForeground(NOTIFICATION_ID, buildNotification(text));
 
@@ -84,7 +108,10 @@ public class FtpService extends Service {
         }
         active = true;
 
-        stopServer();
+        // Repeated start requests (two boot broadcasts, a launcher/kiosk opening the app, ...)
+        // are harmless: the server is already started or is being started.
+        if (server != null) return START_STICKY;
+
         error = null;
         final FtpServer s = new FtpServer(port, Prefs.user(this), Prefs.pass(this),
                 Environment.getExternalStorageDirectory());
@@ -92,29 +119,48 @@ public class FtpService extends Service {
         // Bind off the main thread (StrictMode forbids network calls there).
         new Thread(new Runnable() {
             public void run() {
-                try {
-                    s.start();
-                    running = true;
-                } catch (final IOException e) {
-                    error = String.valueOf(e.getMessage());
-                    running = false;
-                    main.post(new Runnable() {
-                        public void run() {
-                            Toast.makeText(FtpService.this,
-                                    getString(R.string.start_failed, error), Toast.LENGTH_LONG).show();
-                        }
-                    });
-                    stopSelf();
-                }
+                bind(s);
             }
         }, "fftp-start").start();
 
         acquireLocks();
+        watchNetwork();
         return START_STICKY;
+    }
+
+    /** Binds the port, retrying for a few seconds (the old socket may still be closing). */
+    private void bind(FtpServer s) {
+        IOException last = null;
+        for (int i = 0; i < BIND_ATTEMPTS; i++) {
+            if (server != s) return; // stopped or replaced meanwhile
+            try {
+                s.start();
+                if (server == s) running = true;
+                return;
+            } catch (IOException e) {
+                last = e;
+                try {
+                    Thread.sleep(BIND_RETRY_MS);
+                } catch (InterruptedException ie) {
+                    return;
+                }
+            }
+        }
+        if (server != s) return;
+        error = String.valueOf(last == null ? "?" : last.getMessage());
+        running = false;
+        main.post(new Runnable() {
+            public void run() {
+                Toast.makeText(FtpService.this, getString(R.string.start_failed, error),
+                        Toast.LENGTH_LONG).show();
+            }
+        });
+        stopSelf();
     }
 
     @Override
     public void onDestroy() {
+        unwatchNetwork();
         stopServer();
         running = false;
         active = false;
@@ -124,12 +170,55 @@ public class FtpService extends Service {
     }
 
     private void stopServer() {
-        if (server != null) {
-            server.stop();
-            server = null;
-        }
+        FtpServer s = server;
+        server = null;
+        if (s != null) s.stop();
         running = false;
     }
+
+    // ---- address shown in the notification ----
+
+    private String notificationText(int port) {
+        List<String> ips = addresses();
+        if (ips.isEmpty()) return getString(R.string.notif_no_network, port);
+        return "ftp://" + ips.get(0) + ":" + port;
+    }
+
+    private void refreshNotification() {
+        if (server == null) return;
+        String text = notificationText(Prefs.port(this));
+        if (text.equals(lastText)) return;
+        lastText = text;
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        nm.notify(NOTIFICATION_ID, buildNotification(text));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void watchNetwork() {
+        if (netReceiver != null) return;
+        netReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                refreshNotification();
+            }
+        };
+        registerReceiver(netReceiver, new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
+        // Fallback for cases without a broadcast (hotspot, Ethernet, slow DHCP).
+        main.postDelayed(addressPoll, ADDRESS_POLL_MS);
+    }
+
+    private void unwatchNetwork() {
+        main.removeCallbacks(addressPoll);
+        if (netReceiver != null) {
+            try {
+                unregisterReceiver(netReceiver);
+            } catch (IllegalArgumentException ignored) {
+            }
+            netReceiver = null;
+        }
+    }
+
+    // ---- locks and notification ----
 
     private void acquireLocks() {
         try {

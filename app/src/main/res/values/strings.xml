@@ -10,6 +10,7 @@
     <string name="status_running">Running: %1$s</string>
     <string name="status_stopped">Stopped</string>
     <string name="status_error">Failed to start: %1$s</string>
+    <string name="notif_no_network">No network, port %1$d</string>
     <string name="notif_title">fFTP server is running</string>
     <string name="stop">Stop</string>
     <string name="bad_port">Port must be between 1024 and 65535</string>

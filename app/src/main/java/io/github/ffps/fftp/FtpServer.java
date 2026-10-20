@@ -49,8 +49,13 @@ public class FtpServer {
 
     public void start() throws IOException {
         ServerSocket s = new ServerSocket();
-        s.setReuseAddress(true);
-        s.bind(new InetSocketAddress(port));
+        try {
+            s.setReuseAddress(true);
+            s.bind(new InetSocketAddress(port));
+        } catch (IOException e) {
+            close(s);
+            throw e;
+        }
         if (stopped) {
             close(s);
             return;

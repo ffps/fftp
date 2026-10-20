@@ -9,6 +9,7 @@
     <string name="status_running">Работает: %1$s</string>
     <string name="status_stopped">Остановлен</string>
     <string name="status_error">Не удалось запустить: %1$s</string>
+    <string name="notif_no_network">Нет сети, порт %1$d</string>
     <string name="notif_title">Сервер fFTP работает</string>
     <string name="stop">Остановить</string>
     <string name="bad_port">Порт должен быть от 1024 до 65535</string>
