@@ -42,12 +42,16 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
 
-        // Server enabled but not running yet: start it silently, without the settings screen.
-        // If it is already running (the user tapped the icon) or was opened from the
-        // notification, show the settings. After a failed start (e.g. the port is busy) the
-        // settings are shown too, otherwise there would be no way to fix it.
+        // Autostart option on (or the server was left enabled) and the service is not running:
+        // start it silently, without the settings screen; the notification opens the settings.
+        // If the service is already running (the app is opened again) or the app was opened
+        // from the notification, show the settings and leave the service as it is. After a
+        // failed start (e.g. the port is busy) the settings are shown too, otherwise there
+        // would be no way to fix it.
         if (state == null && !getIntent().getBooleanExtra(EXTRA_SETTINGS, false)
-                && Prefs.enabled(this) && !FtpService.active && FtpService.error == null) {
+                && (Prefs.autostart(this) || Prefs.enabled(this))
+                && !FtpService.active && FtpService.error == null) {
+            Prefs.setEnabled(this, true);
             FtpService.start(this);
             finish();
             overridePendingTransition(0, 0);

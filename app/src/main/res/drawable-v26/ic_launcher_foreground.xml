@@ -9,7 +9,7 @@
         android:scaleY="0.72"
         android:translateX="10.8"
         android:translateY="10.1">
-        <path android:pathData="M34,50 L86,50 M74,38 L86,50 L74,62" android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-        <path android:pathData="M86,72 L34,72 M46,60 L34,72 L46,84" android:strokeColor="#80DEEA" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+        <path android:pathData="M34,48 L86,48 M74,36 L86,48 L74,60" android:strokeColor="#FFFFFF" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+        <path android:pathData="M86,74 L34,74 M46,62 L34,74 L46,86" android:strokeColor="#80DEEA" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round"/>
     </group>
 </vector>
