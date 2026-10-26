@@ -1,4 +1,4 @@
-package io.github.ffps.fftp;
+package com.ffps.fftp;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;

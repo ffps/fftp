@@ -1,4 +1,4 @@
-package io.github.ffps.fftp;
+package com.ffps.fftp;
 
 import java.io.BufferedOutputStream;
 import java.io.BufferedReader;

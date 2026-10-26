@@ -7,11 +7,11 @@ plugins {
 def ksPath = System.getenv("FFTP_KS")
 
 android {
-    namespace 'io.github.ffps.fftp'
+    namespace 'com.ffps.fftp'
     compileSdk 34
 
     defaultConfig {
-        applicationId 'io.github.ffps.fftp'
+        applicationId 'com.ffps.fftp'
         minSdk 17        // Android 4.2
         // 28 keeps the old "legacy" storage model and does not force scoped storage,
         // and is still accepted for installation on current Android versions.
