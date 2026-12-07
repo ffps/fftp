@@ -31,6 +31,11 @@ import java.util.TimeZone;
  */
 public class FtpServer {
 
+    /** Called after a file or directory was created, changed, renamed or deleted by a client. */
+    public interface Listener {
+        void onFileChanged(File file);
+    }
+
     private final int port;
     private final String user;
     private final String pass;
@@ -38,6 +43,7 @@ public class FtpServer {
 
     private volatile ServerSocket server;
     private volatile boolean stopped;
+    private volatile Listener listener;
     private final Set<Session> sessions = Collections.synchronizedSet(new HashSet<Session>());
 
     public FtpServer(int port, String user, String pass, File root) {
@@ -45,6 +51,20 @@ public class FtpServer {
         this.user = user == null ? "" : user;
         this.pass = pass == null ? "" : pass;
         this.root = root;
+    }
+
+    public void setListener(Listener l) {
+        listener = l;
+    }
+
+    private void changed(File f) {
+        Listener l = listener;
+        if (l == null) return;
+        try {
+            l.onFileChanged(f);
+        } catch (RuntimeException ignored) {
+            // The listener must never break the FTP session.
+        }
     }
 
     public void start() throws IOException {
@@ -285,14 +305,22 @@ public class FtpServer {
                 case "RMD":
                 case "XRMD": {
                     File f = file(resolve(arg));
-                    if (f.isDirectory() && f.delete()) reply(250, "Removed");
-                    else reply(550, "Cannot remove directory (not empty?)");
+                    if (f.isDirectory() && f.delete()) {
+                        changed(f);
+                        reply(250, "Removed");
+                    } else {
+                        reply(550, "Cannot remove directory (not empty?)");
+                    }
                     break;
                 }
                 case "DELE": {
                     File f = file(resolve(arg));
-                    if (f.isFile() && f.delete()) reply(250, "Deleted");
-                    else reply(550, "Cannot delete");
+                    if (f.isFile() && f.delete()) {
+                        changed(f);
+                        reply(250, "Deleted");
+                    } else {
+                        reply(550, "Cannot delete");
+                    }
                     break;
                 }
                 case "RNFR": {
@@ -307,9 +335,15 @@ public class FtpServer {
                 }
                 case "RNTO": {
                     File to = file(resolve(arg));
-                    if (renameFrom != null && renameFrom.renameTo(to)) reply(250, "Renamed");
-                    else reply(550, "Rename failed");
+                    File from = renameFrom;
                     renameFrom = null;
+                    if (from != null && from.renameTo(to)) {
+                        changed(from);
+                        changed(to);
+                        reply(250, "Renamed");
+                    } else {
+                        reply(550, "Rename failed");
+                    }
                     break;
                 }
                 case "SIZE": {
@@ -556,6 +590,8 @@ public class FtpServer {
                 Socket s = openData();
                 if (s == null) return;
                 copy(s.getInputStream(), fout);
+                FtpServer.close(fout);
+                changed(f);
                 closeData();
                 reply(226, "Transfer complete");
             } catch (IOException e) {

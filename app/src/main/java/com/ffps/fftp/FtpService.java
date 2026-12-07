@@ -115,6 +115,11 @@ public class FtpService extends Service {
         error = null;
         final FtpServer s = new FtpServer(port, Prefs.user(this), Prefs.pass(this),
                 Environment.getExternalStorageDirectory());
+        s.setListener(new FtpServer.Listener() {
+            public void onFileChanged(java.io.File file) {
+                MediaSync.sync(getApplicationContext(), file);
+            }
+        });
         server = s;
         // Bind off the main thread (StrictMode forbids network calls there).
         new Thread(new Runnable() {
